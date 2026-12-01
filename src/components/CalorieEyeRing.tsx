@@ -93,8 +93,12 @@ export function CalorieEyeRing({ eaten, target, fraction, over, size = 120, base
         ))}
       </Svg>
       <View style={styles.center} pointerEvents="none">
-        <Text style={styles.number}>{centerLabel ?? nf.format(shown)}</Text>
-        <Text style={styles.of}>{centerCaption ?? `of ${nf.format(target)}`}</Text>
+        <Text style={styles.number} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.25}>
+          {centerLabel ?? nf.format(shown)}
+        </Text>
+        <Text style={styles.of} numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.2}>
+          {centerCaption ?? `of ${nf.format(target)}`}
+        </Text>
       </View>
     </View>
   );
@@ -105,6 +109,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: 18,
   },
   number: {
     fontFamily: type.display,

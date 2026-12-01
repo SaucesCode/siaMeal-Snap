@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { analyzeMealText, NotFoodError } from '../services/aiService';
 import { useMealStore } from '../stores/mealStore';
+import { useSafeInsets } from '../hooks/useSafeInsets';
 import { hapticFeedback } from '../utils/haptics';
 import { MealType } from '../types';
 import { Sia } from './sia';
@@ -25,11 +26,22 @@ const EXAMPLES = [
 
 /** Type what you ate; Sia works out calories and macros, then Review opens. */
 export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 'snack' }: TextLogModalProps) {
+  const insets = useSafeInsets();
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const setDraftMeal = useMealStore((s) => s.setDraftMeal);
+
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (visible) setTimeout(() => inputRef.current?.focus(), 250);
@@ -51,6 +63,7 @@ export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 's
       setDraftMeal({
         name: result.meal_name || description,
         meal_type: initialMealType,
+        source: 'text',
         calories: result.calories,
         protein_g: result.protein_g,
         carbs_g: result.carbs_g,
@@ -80,11 +93,23 @@ export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 's
 
   if (!visible) return null;
 
+  const close = () => {
+    if (isAnalyzing) return;
+    Keyboard.dismiss();
+    onClose();
+  };
+
   return (
-    <View style={styles.overlay}>
-      <Tap style={styles.backdrop} onPress={() => !isAnalyzing && onClose()} accessibilityLabel="Close" />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-        <View style={styles.sheet} accessibilityViewIsModal>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
+      <KeyboardAvoidingView style={styles.wrap} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <Tap style={styles.backdrop} onPress={close} accessibilityRole="button" accessibilityLabel="Close" />
+        <View
+          style={[
+            styles.sheet,
+            { paddingBottom: keyboardOpen ? space[3] : Math.max(space[6], insets.bottom + space[3]) },
+          ]}
+          accessibilityViewIsModal
+        >
           <View style={styles.header}>
             <Text style={styles.title} accessibilityRole="header">
               Type what you ate
@@ -92,7 +117,7 @@ export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 's
             <Tap
               onPress={() => {
                 hapticFeedback.light();
-                onClose();
+                close();
               }}
               disabled={isAnalyzing}
               accessibilityRole="button"
@@ -111,42 +136,54 @@ export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 's
             </View>
           ) : (
             <>
-              <Text style={styles.helper}>Include amounts if you know them. Sia works out the calories and macros.</Text>
-              <TextInput
-                ref={inputRef}
-                value={text}
-                onChangeText={(t) => {
-                  setText(t);
-                  if (error) setError(null);
-                }}
-                placeholder="e.g. 2 pieces chicken adobo with 1 cup of rice"
-                placeholderTextColor={palette.textMuted}
-                multiline
-                maxLength={300}
-                textAlignVertical="top"
-                accessibilityLabel="What you ate"
-                style={[styles.input, error ? styles.inputError : null]}
-              />
-              {error ? <Text style={styles.error}>{error}</Text> : null}
+              <ScrollView
+                style={styles.body}
+                contentContainerStyle={styles.bodyContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+              >
+                <Text style={styles.helper}>Include amounts if you know them. Sia works out the calories and macros.</Text>
+                <TextInput
+                  ref={inputRef}
+                  value={text}
+                  onChangeText={(t) => {
+                    setText(t);
+                    if (error) setError(null);
+                  }}
+                  placeholder="e.g. 2 pieces chicken adobo with 1 cup of rice"
+                  placeholderTextColor={palette.textMuted}
+                  multiline
+                  maxLength={300}
+                  textAlignVertical="top"
+                  accessibilityLabel="What you ate"
+                  style={[styles.input, error ? styles.inputError : null]}
+                />
+                {error ? (
+                  <Text style={styles.error} accessibilityLiveRegion="polite">
+                    {error}
+                  </Text>
+                ) : null}
 
-              <Text style={styles.examplesLabel}>Examples</Text>
-              <View style={styles.examples}>
-                {EXAMPLES.map((e) => (
-                  <Tap
-                    key={e.label}
-                    onPress={() => {
-                      hapticFeedback.selection();
-                      setText(e.text);
-                      setError(null);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityHint="Fills in this example"
-                    style={({ pressed }) => [styles.example, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.exampleText}>{e.label}</Text>
-                  </Tap>
-                ))}
-              </View>
+                <Text style={styles.examplesLabel}>Examples</Text>
+                <View style={styles.examples}>
+                  {EXAMPLES.map((e) => (
+                    <Tap
+                      key={e.label}
+                      onPress={() => {
+                        hapticFeedback.selection();
+                        setText(e.text);
+                        setError(null);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityHint="Fills in this example"
+                      style={({ pressed }) => [styles.example, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.exampleText}>{e.label}</Text>
+                    </Tap>
+                  ))}
+                </View>
+              </ScrollView>
 
               <Tap
                 onPress={analyze}
@@ -159,22 +196,25 @@ export function TextLogModal({ visible, onClose, onSuccess, initialMealType = 's
           )}
         </View>
       </KeyboardAvoidingView>
-    </View>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   pressed: { opacity: 0.7 },
-  overlay: { ...StyleSheet.absoluteFill, zIndex: 50, justifyContent: 'flex-end' },
+  wrap: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: palette.pointDeep, opacity: 0.6 },
   sheet: {
+    maxHeight: '90%',
     paddingHorizontal: space[4],
     paddingTop: space[4],
-    paddingBottom: space[8],
+    paddingBottom: space[6],
     borderTopLeftRadius: radius.hero,
     borderTopRightRadius: radius.hero,
     backgroundColor: palette.bg,
   },
+  body: { flexGrow: 0 },
+  bodyContent: { paddingBottom: space[3] },
   header: { flexDirection: 'row', alignItems: 'center', marginBottom: space[1] },
   title: { flex: 1, fontFamily: type.display, fontSize: type.size.section + 3, color: palette.text },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
@@ -196,7 +236,7 @@ const styles = StyleSheet.create({
   examplesLabel: { fontFamily: type.bodySemibold, fontSize: type.size.caption, color: palette.textMuted, marginTop: space[4], marginBottom: space[2] },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2] },
   example: {
-    minHeight: 40,
+    minHeight: 44,
     justifyContent: 'center',
     paddingHorizontal: space[3],
     borderRadius: radius.full,
@@ -205,7 +245,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.surface,
   },
   exampleText: { fontFamily: type.bodySemibold, fontSize: type.size.caption, color: palette.text },
-  submit: { minHeight: 54, marginTop: space[6], borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.point },
+  submit: { minHeight: 54, marginTop: space[2], borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', backgroundColor: palette.point },
   submitText: { fontFamily: type.bodyBold, fontSize: type.size.body, color: palette.pointText },
   busy: { alignItems: 'center', paddingVertical: space[6] },
   busyTitle: { fontFamily: type.display, fontSize: type.size.section, color: palette.text, marginTop: space[3] },

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Animated, Keyboard, LayoutAnimation, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Animated, FlatList, Keyboard, KeyboardAvoidingView, LayoutAnimation, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
@@ -8,6 +9,7 @@ import { streamNutritionCoachMessage, cleanCoachReply, ChatMessage, UserNutritio
 import { hapticFeedback } from '../utils/haptics';
 import { useCoachStore } from '../stores/coachStore';
 import { useMealStore, getTodayString } from '../stores/mealStore';
+import { useSafeInsets } from '../hooks/useSafeInsets';
 import { getDefaultMealType } from '../utils/nutrition';
 import { getLocalDateString } from '../utils/localDate';
 import { dayLabel } from '../utils/historyText';
@@ -130,10 +132,15 @@ function FormattedChatMessage({
   );
 }
 
-/** Three dots pulsing in turn while Sia thinks; still under reduced motion is handled by the OS animation scale. */
+/** Three dots pulsing in turn while Sia thinks; stays static when reduced motion is enabled. */
 function ThinkingDots() {
-  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.3))).current;
+  const reduceMotion = useReducedMotion();
+  const dots = useRef([0, 1, 2].map(() => new Animated.Value(0.6))).current;
   useEffect(() => {
+    if (reduceMotion) {
+      dots.forEach((v) => v.setValue(0.6));
+      return;
+    }
     const loops = dots.map((v, i) =>
       Animated.loop(
         Animated.sequence([
@@ -146,7 +153,7 @@ function ThinkingDots() {
     );
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [dots]);
+  }, [dots, reduceMotion]);
   return (
     <View style={styles.dots}>
       {dots.map((v, i) => (
@@ -158,6 +165,7 @@ function ThinkingDots() {
 
 /** Sia the nutrition coach: a cream chat sheet with today's numbers one tap away. */
 export function AiNutritionCoachModal({ visible, onClose, userContext, initialQuery }: AiNutritionCoachModalProps) {
+  const insets = useSafeInsets();
   const router = useRouter();
   const setDraftMeal = useMealStore((s) => s.setDraftMeal);
   const { messages, isLoaded, loadHistory, addMessage, setMessages, clearHistory } = useCoachStore(
@@ -176,7 +184,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [toast, setToast] = useState<ToastConfig | null>(null);
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
-  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const listRef = useRef<FlatList<ChatDateGroup> | null>(null);
   const lastSendTimeRef = useRef(0);
 
   const remainingCal = userContext.remainingCalories ?? 2000;
@@ -236,6 +244,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
       setDraftMeal({
         name: meal.name,
         meal_type: getDefaultMealType(),
+        source: 'coach',
         calories: meal.calories,
         protein_g: meal.protein_g,
         carbs_g: meal.carbs_g,
@@ -263,7 +272,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
     if (visible) loadHistory();
   }, [visible]);
 
-  // A first hello when there's no history yet.
+  // A first hello when there's no history yet (also restores after clearing history).
   useEffect(() => {
     if (visible && isLoaded && messages.length === 0) {
       setMessages([
@@ -275,7 +284,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
         },
       ]);
     }
-  }, [visible, isLoaded]);
+  }, [visible, isLoaded, messages.length]);
 
   const handleClearHistory = useCallback(() => {
     hapticFeedback.light();
@@ -296,7 +305,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) => {
       const height = e?.endCoordinates?.height || 0;
       if (height > 0) setKeyboardHeight(height);
-      setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     });
     const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardHeight(0));
     return () => {
@@ -306,7 +315,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
   }, []);
 
   useEffect(() => {
-    if (visible) setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
+    if (visible) setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
   }, [messages, visible, isTyping, streamingReply]);
 
   if (!visible) return null;
@@ -346,23 +355,21 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
     }
   };
 
-  const sheetPadding =
-    keyboardHeight > 0 ? (Platform.OS === 'ios' ? keyboardHeight + 4 : Math.max(8, keyboardHeight - 24)) : Platform.OS === 'ios' ? 32 : 16;
+  const keyboardOpen = keyboardHeight > 0;
+  const sheetPadding = keyboardOpen ? space[2] : Math.max(space[4], insets.bottom + space[2]);
   const canSend = inputText.trim() !== '' && !isTyping;
+  const closeCoach = () => {
+    Keyboard.dismiss();
+    onClose();
+  };
 
   return (
-    <View style={styles.overlay}>
-      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
-      <Tap
-        style={styles.backdrop}
-        onPress={() => {
-          Keyboard.dismiss();
-          onClose();
-        }}
-        accessibilityLabel="Close the coach"
-      />
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={closeCoach}>
+      <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
+        <Tap style={styles.backdrop} onPress={closeCoach} accessibilityRole="button" accessibilityLabel="Close the coach" />
 
-      <View style={[styles.sheet, { paddingBottom: sheetPadding }]} accessibilityViewIsModal>
+        <View style={[styles.sheet, { paddingBottom: sheetPadding }]} accessibilityViewIsModal>
         <View style={styles.header}>
           <Sia expression="resting" size={48} />
           <View style={styles.flex}>
@@ -393,39 +400,45 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
           </Tap>
         </View>
 
-        <Text style={styles.leftLabel}>Left today · tap to ask</Text>
-        <View style={styles.macros}>
-          {macroChips.map((m) => (
-            <Tap
-              key={m.label}
-              onPress={() => {
-                hapticFeedback.selection();
-                handleSendMessage(m.query);
-              }}
-              disabled={isTyping}
-              accessibilityRole="button"
-              accessibilityLabel={`${m.value} ${m.label} left. Ask Sia about it.`}
-              style={({ pressed }) => [styles.macro, pressed && styles.pressed]}
-            >
-              <Text style={styles.macroValue} numberOfLines={1}>
-                {m.value}
-              </Text>
-              <Text style={styles.macroLabel}>{m.label}</Text>
-            </Tap>
-          ))}
-        </View>
+        {!keyboardOpen && (
+          <>
+            <Text style={styles.leftLabel}>Left today · tap to ask</Text>
+            <View style={styles.macros}>
+              {macroChips.map((m) => (
+                <Tap
+                  key={m.label}
+                  onPress={() => {
+                    hapticFeedback.selection();
+                    handleSendMessage(m.query);
+                  }}
+                  disabled={isTyping}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${m.value} ${m.label} left. Ask Sia about it.`}
+                  style={({ pressed }) => [styles.macro, pressed && styles.pressed]}
+                >
+                  <Text style={styles.macroValue} numberOfLines={1}>
+                    {m.value}
+                  </Text>
+                  <Text style={styles.macroLabel}>{m.label}</Text>
+                </Tap>
+              ))}
+            </View>
+          </>
+        )}
 
-        <ScrollView
-          ref={scrollViewRef}
+        <FlatList
+          ref={listRef}
+          data={dateGroups}
+          keyExtractor={(group) => group.dateKey}
           style={styles.flex}
           contentContainerStyle={styles.chat}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-        >
-          {dateGroups.map((group) => {
+          keyboardDismissMode="on-drag"
+          renderItem={({ item: group }) => {
             const expanded = group.isToday || !!expandedDates[group.dateKey];
             return (
-              <View key={group.dateKey}>
+              <View>
                 {group.isToday ? (
                   <Text style={styles.day}>Today</Text>
                 ) : (
@@ -466,38 +479,41 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
                   })}
               </View>
             );
-          })}
+          }}
+          ListFooterComponent={
+            <>
+              {dateGroups.length > 0 && dateGroups.every((g) => !g.isToday) && (
+                <View style={styles.newDay}>
+                  <Sia expression="happy" size={28} />
+                  <Text style={styles.newDayText}>A new day. Earlier chats are folded above — ask me anything.</Text>
+                </View>
+              )}
 
-          {dateGroups.length > 0 && dateGroups.every((g) => !g.isToday) && (
-            <View style={styles.newDay}>
-              <Sia expression="happy" size={28} />
-              <Text style={styles.newDayText}>A new day. Earlier chats are folded above — ask me anything.</Text>
-            </View>
-          )}
+              {isTyping && streamingReply !== '' && (
+                <View style={styles.messageRow}>
+                  <View style={styles.avatar}>
+                    <Sia expression="happy" size={28} />
+                  </View>
+                  <View style={[styles.bubble, styles.siaBubble]} accessibilityLiveRegion="polite">
+                    <FormattedChatMessage content={streamingReply} isUser={false} />
+                  </View>
+                </View>
+              )}
 
-          {isTyping && streamingReply !== '' && (
-            <View style={styles.messageRow}>
-              <View style={styles.avatar}>
-                <Sia expression="happy" size={28} />
-              </View>
-              <View style={[styles.bubble, styles.siaBubble]} accessibilityLiveRegion="polite">
-                <FormattedChatMessage content={streamingReply} isUser={false} />
-              </View>
-            </View>
-          )}
-
-          {isTyping && streamingReply === '' && (
-            <View style={styles.messageRow}>
-              <View style={styles.thinkingAvatar}>
-                <Sia expression="thinking" size={48} />
-              </View>
-              <View style={[styles.bubble, styles.siaBubble, styles.thinking]}>
-                <Text style={styles.thinkingText}>Sia is thinking</Text>
-                <ThinkingDots />
-              </View>
-            </View>
-          )}
-        </ScrollView>
+              {isTyping && streamingReply === '' && (
+                <View style={styles.messageRow}>
+                  <View style={styles.thinkingAvatar}>
+                    <Sia expression="thinking" size={48} />
+                  </View>
+                  <View style={[styles.bubble, styles.siaBubble, styles.thinking]}>
+                    <Text style={styles.thinkingText}>Sia is thinking</Text>
+                    <ThinkingDots />
+                  </View>
+                </View>
+              )}
+            </>
+          }
+        />
 
         <ScrollView
           horizontal
@@ -526,7 +542,7 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
             placeholder="Ask Sia about meals or macros…"
             placeholderTextColor={palette.textMuted}
             multiline
-            maxLength={200}
+            maxLength={400}
             editable={!isTyping}
             accessibilityLabel="Message Sia"
             style={styles.input}
@@ -543,8 +559,9 @@ export function AiNutritionCoachModal({ visible, onClose, userContext, initialQu
           </Tap>
         </View>
         <Text style={styles.disclaimer}>Sia shares general nutrition info, not medical advice.</Text>
-      </View>
-    </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
@@ -567,10 +584,14 @@ const styles = StyleSheet.create({
   subtitle: { fontFamily: type.body, fontSize: type.size.caption, color: palette.textMuted },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
   leftLabel: { fontFamily: type.bodySemibold, fontSize: type.size.caption, color: palette.textMuted, marginTop: space[3], marginBottom: space[1] },
-  macros: { flexDirection: 'row', gap: space[2] },
+  macros: { flexDirection: 'row', flexWrap: 'wrap', gap: space[2] },
   macro: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '22%',
+    minWidth: 74,
     minHeight: 52,
+    paddingHorizontal: space[1],
+    paddingVertical: space[1],
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.control,
@@ -614,7 +635,7 @@ const styles = StyleSheet.create({
   ideaMeta: { fontFamily: type.body, fontSize: type.size.caption, color: palette.textMuted, fontVariant: ['tabular-nums'], marginTop: 2 },
   logButton: { minHeight: 44, minWidth: 56, paddingHorizontal: space[3], alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: palette.point },
   logText: { fontFamily: type.bodyBold, fontSize: type.size.secondary, color: palette.pointText },
-  copy: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: space[1], minHeight: 32, paddingHorizontal: space[2], marginTop: space[1] },
+  copy: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-end', gap: space[1], minHeight: 44, paddingHorizontal: space[2], marginTop: space[1] },
   copyText: { fontFamily: type.bodySemibold, fontSize: type.size.caption, color: palette.textMuted },
   newDay: { flexDirection: 'row', alignItems: 'center', gap: space[2], padding: space[3], marginVertical: space[2], borderRadius: radius.card, borderWidth: 1, borderStyle: 'dashed', borderColor: palette.line },
   newDayText: { flex: 1, fontFamily: type.body, fontSize: type.size.secondary, color: palette.textMuted },

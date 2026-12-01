@@ -12,6 +12,7 @@ import { MealDetailModal } from '../../components/MealDetailModal';
 import { ToastBanner, ToastConfig } from '../../components/ToastBanner';
 import { Tap } from '../../components/Tap';
 import { WeekStrip, type StripDay } from '../../features/history/WeekStrip';
+import { CalendarPickerSheet } from '../../features/history/CalendarPickerSheet';
 import { SiaPeek } from '../../features/sia/SiaPeek';
 import { PEEK_SHOWN_Y, PEEK_SIZE } from '../../features/sia/peekMotion';
 import { useSiaStore } from '../../features/sia/siaStore';
@@ -46,7 +47,16 @@ function weekTitle(offset: number, dates: string[]): string {
   return `${fmt(dates[0])} – ${fmt(dates[6])}`;
 }
 
-/** Look back at any day: week strip, that day's totals, and what was eaten. */
+/** How many 7-day windows back `dateStr` sits relative to today (0 = current 7-day window). */
+function offsetForDate(dateStr: string): number {
+  const [ty, tm, td] = getTodayString().split('-').map(Number);
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const diffMs = new Date(ty, tm - 1, td).getTime() - new Date(y, m - 1, d).getTime();
+  const diffDays = Math.max(0, Math.round(diffMs / 86_400_000));
+  return Math.floor(diffDays / 7);
+}
+
+/** Look back at any day: week strip, calendar picker, that day's totals, and what was eaten. */
 export default function HistoryScreen() {
   const profile = useAuthStore((s) => s.profile);
   const openCoach = useCoachStore((s) => s.openCoach);
@@ -63,6 +73,7 @@ export default function HistoryScreen() {
   const [weekOffset, setWeekOffset] = useState(0);
   const dates = useMemo(() => weekDates(weekOffset), [weekOffset]);
   const [selectedDate, setSelectedDate] = useState(dates[6]);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [toast, setToast] = useState<ToastConfig | null>(null);
@@ -71,10 +82,6 @@ export default function HistoryScreen() {
   const targetProtein = Number(profile?.target_protein_g) || 150;
   const targetCarbs = Number(profile?.target_carbs_g) || 200;
   const targetFat = Number(profile?.target_fat_g) || 65;
-
-  useEffect(() => {
-    setSelectedDate(dates[6]);
-  }, [weekOffset]);
 
   useEffect(() => {
     fetchMealsForDate(selectedDate);
@@ -151,7 +158,16 @@ export default function HistoryScreen() {
 
   const changeWeek = (delta: number) => {
     hapticFeedback.selection();
-    setWeekOffset((o) => Math.max(0, o + delta));
+    const nextOffset = Math.max(0, weekOffset + delta);
+    if (nextOffset === weekOffset) return;
+    // Batch weekOffset and selectedDate together so dayIndex never transiently dips to -1.
+    setWeekOffset(nextOffset);
+    setSelectedDate(weekDates(nextOffset)[6]);
+  };
+
+  const pickDate = (dateStr: string) => {
+    setWeekOffset(offsetForDate(dateStr));
+    setSelectedDate(dateStr);
   };
 
   return (
@@ -170,8 +186,30 @@ export default function HistoryScreen() {
             <Text style={styles.title} accessibilityRole="header">
               History
             </Text>
-            <Text style={styles.week}>{weekTitle(weekOffset, dates)}</Text>
+            <Tap
+              onPress={() => {
+                hapticFeedback.selection();
+                setCalendarOpen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Pick a day. Currently showing ${weekTitle(weekOffset, dates)}`}
+              style={({ pressed }) => [styles.weekButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.week}>{weekTitle(weekOffset, dates)}</Text>
+              <Ionicons name="chevron-down" size={14} color={palette.textMuted} />
+            </Tap>
           </View>
+          <Tap
+            onPress={() => {
+              hapticFeedback.selection();
+              setCalendarOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Open calendar picker"
+            style={({ pressed }) => [styles.arrow, pressed && styles.pressed]}
+          >
+            <Ionicons name="calendar-outline" size={20} color={palette.text} />
+          </Tap>
           <Tap
             onPress={() => changeWeek(1)}
             accessibilityRole="button"
@@ -230,6 +268,13 @@ export default function HistoryScreen() {
         )}
       </ScrollView>
 
+      <CalendarPickerSheet
+        visible={calendarOpen}
+        selectedDate={selectedDate}
+        onSelect={pickDate}
+        onClose={() => setCalendarOpen(false)}
+      />
+
       {selectedMeal && (
         <MealDetailModal
           meal={selectedMeal}
@@ -258,7 +303,8 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.35 },
   header: { flexDirection: 'row', alignItems: 'center', gap: space[2], marginBottom: space[4] },
   title: { fontFamily: type.display, fontSize: type.size.title + 4, color: palette.text },
-  week: { fontFamily: type.bodySemibold, fontSize: type.size.secondary, color: palette.textMuted, marginTop: 2 },
+  weekButton: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingVertical: 2 },
+  week: { fontFamily: type.bodySemibold, fontSize: type.size.secondary, color: palette.textMuted },
   arrow: {
     width: 44,
     height: 44,

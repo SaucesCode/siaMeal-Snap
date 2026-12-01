@@ -91,7 +91,7 @@ export default function RootLayout() {
 
   return (
     <View style={styles.root}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
 
       {appReady && (
         <Stack

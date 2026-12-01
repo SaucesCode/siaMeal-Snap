@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -6,6 +6,7 @@ import {
   Linking,
   Modal,
   Platform,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -14,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult, type CameraType } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { compressImage, analyzeMealPhoto, NotFoodError } from '../../services/aiService';
 import { lookupBarcode } from '../../services/barcodeService';
@@ -25,6 +26,8 @@ import { MEAL_TYPES, mealTypeLabel } from '../../constants/mealTypes';
 import { MealType } from '../../types';
 import { Sia } from '../../components/sia';
 import { TextLogModal } from '../../components/TextLogModal';
+import { MealTypePickerSheet } from '../../components/MealTypePickerSheet';
+import { useSafeInsets } from '../../hooks/useSafeInsets';
 import { SiaPeek } from '../../features/sia/SiaPeek';
 import type { SiaReaction } from '../../features/sia/siaReactions';
 import { EyeViewfinder } from '../../features/camera/EyeViewfinder';
@@ -40,7 +43,6 @@ const LOOKING_UP = { title: 'Looking up the barcode…', subtitle: 'Usually take
 const SHUTTER = 72;
 
 const isMealType = (v: unknown): v is MealType => MEAL_TYPES.some((m) => m.type === v);
-const nextMealType = (t: MealType): MealType => MEAL_TYPES[(MEAL_TYPES.findIndex((m) => m.type === t) + 1) % MEAL_TYPES.length].type;
 
 function RoundButton({ icon, label, onPress, disabled }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; disabled?: boolean }) {
   return (
@@ -59,6 +61,7 @@ function RoundButton({ icon, label, onPress, disabled }: { icon: React.Component
 
 /** Snap a meal through Sia's eye (or scan a barcode); Sia looks at it, then Review. */
 export default function CameraScreen() {
+  const insets = useSafeInsets();
   const params = useLocalSearchParams<{ mode?: string; meal_type?: string }>();
   const router = useRouter();
   const setDraftMeal = useMealStore((s) => s.setDraftMeal);
@@ -73,6 +76,7 @@ export default function CameraScreen() {
   const [frozenUri, setFrozenUri] = useState<string | null>(null);
   const [notFood, setNotFood] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
+  const [mealPickerOpen, setMealPickerOpen] = useState(false);
   const [barcodeEntry, setBarcodeEntry] = useState(false);
   const [barcodeText, setBarcodeText] = useState('');
   const lastBarcode = useRef<string | null>(null);
@@ -84,6 +88,13 @@ export default function CameraScreen() {
     if (isMealType(params.meal_type)) setMealType(params.meal_type);
   }, [params.meal_type]);
 
+  useFocusEffect(
+    useCallback(() => {
+      StatusBar.setBarStyle(permission?.granted ? 'light-content' : 'dark-content');
+      return () => StatusBar.setBarStyle('dark-content');
+    }, [permission?.granted])
+  );
+
   const thinking = useMemo<SiaReaction>(() => ({ expression: 'thinking', line: null, spot: 'center' }), []);
 
   const resetView = () => {
@@ -91,7 +102,7 @@ export default function CameraScreen() {
     setFrozenUri(null);
   };
 
-  const analyzePhoto = async (uri: string) => {
+  const analyzePhoto = async (uri: string, source: 'camera' | 'gallery' = 'camera') => {
     setFrozenUri(uri);
     setBusy(LOOKING);
     try {
@@ -100,6 +111,7 @@ export default function CameraScreen() {
       setDraftMeal({
         name: result.meal_name || 'Logged Meal',
         meal_type: mealType,
+        source,
         calories: result.calories,
         protein_g: result.protein_g,
         carbs_g: result.carbs_g,
@@ -152,7 +164,7 @@ export default function CameraScreen() {
     if (busy) return;
     hapticFeedback.light();
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.7 });
-    if (!result.canceled && result.assets[0]?.uri) await analyzePhoto(result.assets[0].uri);
+    if (!result.canceled && result.assets[0]?.uri) await analyzePhoto(result.assets[0].uri, 'gallery');
   };
 
   const lookUp = async (raw: string) => {
@@ -167,6 +179,7 @@ export default function CameraScreen() {
         setDraftMeal({
           name: product.productName,
           meal_type: mealType,
+          source: 'barcode',
           calories: product.calories,
           protein_g: product.protein_g,
           carbs_g: product.carbs_g,
@@ -213,23 +226,41 @@ export default function CameraScreen() {
   if (!permission.granted) {
     const blocked = !permission.canAskAgain;
     return (
-      <SafeAreaView style={[styles.centered, styles.cream]}>
-        <Sia expression="resting" size={96} animated={false} />
-        <Text style={styles.permTitle}>Snap your meals</Text>
-        <Text style={styles.permBody}>SiaMeal needs your camera to see what you're eating. Photos stay private to you.</Text>
-        <Tap
-          onPress={blocked ? () => Linking.openSettings() : requestPermission}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.permButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.permButtonText}>{blocked ? 'Open settings' : 'Allow camera'}</Text>
-        </Tap>
+      <SafeAreaView style={styles.permScreen}>
+        <StatusBar barStyle="dark-content" />
+        <View style={styles.permHeader}>
+          <Tap
+            onPress={() => goBackOr(router, '/(tabs)')}
+            accessibilityRole="button"
+            accessibilityLabel="Close camera"
+            style={({ pressed }) => [styles.permClose, pressed && styles.pressed]}
+          >
+            <Ionicons name="close" size={24} color={palette.text} />
+          </Tap>
+        </View>
+        <View style={styles.permContent}>
+          <Sia expression="resting" size={96} animated={false} />
+          <Text style={styles.permTitle} accessibilityRole="header">
+            Snap your meals
+          </Text>
+          <Text style={styles.permBody}>
+            SiaMeal uses your camera to scan meals and barcodes. Compressed meal photos are sent for nutrition estimates and aren&apos;t shared publicly.
+          </Text>
+          <Tap
+            onPress={blocked ? () => Linking.openSettings() : requestPermission}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.permButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.permButtonText}>{blocked ? 'Open settings' : 'Allow camera'}</Text>
+          </Tap>
+        </View>
       </SafeAreaView>
     );
   }
 
   return (
     <View style={styles.screen}>
+      <StatusBar barStyle="light-content" />
       <CameraView
         ref={(ref) => {
           cameraRef.current = ref;
@@ -275,11 +306,11 @@ export default function CameraScreen() {
         <Tap
           onPress={() => {
             hapticFeedback.selection();
-            setMealType(nextMealType(mealType));
+            setMealPickerOpen(true);
           }}
           accessibilityRole="button"
           accessibilityLabel={`Meal: ${mealTypeLabel(mealType)}`}
-          accessibilityHint="Changes to the next meal"
+          accessibilityHint="Opens meal options"
           style={({ pressed }) => [styles.mealChip, pressed && styles.pressed]}
         >
           <Text style={styles.mealChipText}>{mealTypeLabel(mealType)}</Text>
@@ -288,7 +319,6 @@ export default function CameraScreen() {
         </View>
 
         <View style={styles.bottom}>
-          {busy === LOOKING && <SiaPeek reaction={thinking} startHidden />}
           {mode === 'photo' ? (
             <View style={styles.controls}>
               <RoundButton icon="images-outline" label="Choose from your photos" onPress={pickFromGallery} disabled={!!busy} />
@@ -320,6 +350,8 @@ export default function CameraScreen() {
               </Tap>
             </View>
           )}
+          {/* Rendered after controls so Sia's paws rest in front of the shutter button's top rim. */}
+          {busy === LOOKING && <SiaPeek reaction={thinking} startHidden interactive={false} />}
         </View>
       </SafeAreaView>
 
@@ -346,10 +378,17 @@ export default function CameraScreen() {
         />
       )}
 
+      <MealTypePickerSheet
+        visible={mealPickerOpen}
+        value={mealType}
+        onSelect={setMealType}
+        onClose={() => setMealPickerOpen(false)}
+      />
+
       <Modal visible={barcodeEntry} transparent animationType="slide" onRequestClose={() => setBarcodeEntry(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.sheetBackdrop}>
-          <Tap style={styles.backdrop} onPress={() => setBarcodeEntry(false)} accessibilityLabel="Close" />
-          <View style={styles.sheet}>
+          <Tap style={styles.backdrop} onPress={() => setBarcodeEntry(false)} accessibilityRole="button" accessibilityLabel="Close" />
+          <View style={[styles.sheet, { paddingBottom: Math.max(space[6], insets.bottom + space[3]) }]} accessibilityViewIsModal>
             <Text style={styles.sheetTitle}>Type the barcode number</Text>
             <Text style={styles.sheetBody}>The digits under the stripes, usually 8 to 13.</Text>
             <TextInput
@@ -407,14 +446,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[1],
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: space[4],
     borderRadius: radius.full,
     backgroundColor: palette.point,
   },
   mealChipText: { fontFamily: type.bodyBold, fontSize: type.size.secondary, color: palette.pointText },
   bottom: { paddingBottom: space[4] },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: space[4], minHeight: SHUTTER + 12 },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', paddingHorizontal: space[4], minHeight: SHUTTER },
   shutter: {
     width: SHUTTER,
     height: SHUTTER,
@@ -437,6 +476,10 @@ const styles = StyleSheet.create({
     backgroundColor: palette.pointText,
   },
   typeButtonText: { fontFamily: type.bodyBold, fontSize: type.size.body, color: palette.text },
+  permScreen: { flex: 1, backgroundColor: palette.bg },
+  permHeader: { paddingHorizontal: space[3], paddingTop: space[2], alignItems: 'flex-start' },
+  permClose: { width: 44, height: 44, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
+  permContent: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space[6] },
   permTitle: { fontFamily: type.display, fontSize: type.size.title, color: palette.text, marginTop: space[4] },
   permBody: { fontFamily: type.body, fontSize: type.size.body, lineHeight: 21, color: palette.textMuted, textAlign: 'center', marginTop: space[2], maxWidth: 320 },
   permButton: {

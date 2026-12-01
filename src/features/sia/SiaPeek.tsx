@@ -51,9 +51,22 @@ interface SiaPeekProps {
   onPress?: () => void;
   /** Start ducked behind the edge, so her first reaction rises into view (screens she appears on mid-flow). */
   startHidden?: boolean;
+  /** Set false when Sia is decorative only (e.g. thinking over the camera). */
+  interactive?: boolean;
+  /** Overrides the default "Chat with Sia" label when `onPress` does something else. */
+  accessibilityLabel?: string;
+  /** Overrides the default "Opens the nutrition coach" hint when `onPress` does something else. */
+  accessibilityHint?: string;
 }
 
-export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps = {}) {
+export function SiaPeek({
+  reaction,
+  onPress,
+  startHidden = false,
+  interactive = true,
+  accessibilityLabel = 'Chat with Sia',
+  accessibilityHint = 'Opens the nutrition coach',
+}: SiaPeekProps = {}) {
   const { storeCurrent, hidden, pet } = useSiaStore(useShallow((s) => ({ storeCurrent: s.current, hidden: s.hidden, pet: s.pet })));
   const current = reaction ?? storeCurrent;
   const openCoach = useCoachStore((s) => s.openCoach);
@@ -63,7 +76,9 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
   /** Latest measured width, read when she actually moves (the card can resize mid-animation). */
   const widthRef = useRef(0);
   const [expression, setExpression] = useState<SiaExpression>('resting');
+  const expressionRef = useRef<SiaExpression>('resting');
   const spot = useRef<SiaSpot>('center');
+  const shown = useRef(!startHidden);
   const busy = useRef(false);
   const pending = useRef<SiaReaction | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -83,10 +98,12 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
   const play = useCallback(
     (reaction: SiaReaction) => {
       const to = reaction.spot;
-      // No spot (e.g. being petted): change face in place with a small nod.
-      if (!to) {
+      // No spot, or already visible at the same spot: change face in place instead of ducking out and back in.
+      if (!to || (shown.current && to === spot.current)) {
+        const changed = expressionRef.current !== reaction.expression;
+        expressionRef.current = reaction.expression;
         setExpression(reaction.expression);
-        if (!reduceMotion) {
+        if (!reduceMotion && (!to || changed)) {
           y.set(withSequence(withTiming(PEEK_SHOWN_Y - 4, { duration: PEEK_MS.nod * 0.4, easing: EASE_IN_OUT }), withTiming(PEEK_SHOWN_Y, { duration: PEEK_MS.nod * 0.6, easing: EASE_IN_OUT })));
         }
         return;
@@ -107,6 +124,8 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
         pawOpacity.set(withTiming(0, { duration: PEEK_MS.fade }));
         later(() => {
           spot.current = to;
+          shown.current = true;
+          expressionRef.current = reaction.expression;
           setExpression(reaction.expression);
           x.set(peekX(to, widthRef.current));
           opacity.set(withTiming(1, { duration: PEEK_MS.fade }));
@@ -116,17 +135,25 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
         return;
       }
 
-      // 1. Duck: head sinks with an ease-in; paws let go a beat later.
-      y.set(withTiming(PEEK_HIDDEN_Y, { duration: PEEK_MS.duck, easing: EASE_IN }));
-      pawOpacity.set(withDelay(PEEK_MS.pawsLetGoDelay, withTiming(0, { duration: PEEK_MS.pawsLetGo, easing: EASE_IN })));
-      pawY.set(withDelay(PEEK_MS.pawsLetGoDelay, withTiming(PAW_DROP, { duration: PEEK_MS.pawsLetGo, easing: EASE_IN })));
+      // 1. Duck: head sinks with an ease-in; paws let go a beat later (skip duck if already hidden).
+      const duckMs = shown.current ? PEEK_MS.duck : 0;
+      const pauseMs = shown.current ? PEEK_MS.hiddenPause : 0;
+      if (shown.current) {
+        y.set(withTiming(PEEK_HIDDEN_Y, { duration: PEEK_MS.duck, easing: EASE_IN }));
+        pawOpacity.set(withDelay(PEEK_MS.pawsLetGoDelay, withTiming(0, { duration: PEEK_MS.pawsLetGo, easing: EASE_IN })));
+        pawY.set(withDelay(PEEK_MS.pawsLetGoDelay, withTiming(PAW_DROP, { duration: PEEK_MS.pawsLetGo, easing: EASE_IN })));
+      }
 
       // 2. Hidden: move to the new spot and change face out of sight.
-      later(() => {
+      const move = () => {
         spot.current = to;
+        shown.current = true;
+        expressionRef.current = reaction.expression;
         setExpression(reaction.expression);
         x.set(peekX(to, widthRef.current));
-      }, PEEK_MS.duck);
+      };
+      if (duckMs > 0) later(move, duckMs);
+      else move();
 
       // 3. Rise with a small settle, leaning toward the middle; paws grab the edge once her chin clears it.
       // Her app-open greeting (sleepy) rises slowly, like waking up.
@@ -142,9 +169,9 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
         const grab = slow ? PEEK_MS.pawsGrabDelaySlow : PEEK_MS.pawsGrabDelay;
         pawOpacity.set(withDelay(grab, withTiming(1, { duration: PEEK_MS.pawsGrab, easing: EASE_OUT })));
         pawY.set(withDelay(grab, withTiming(0, { duration: PEEK_MS.pawsGrab, easing: EASE_OUT })));
-      }, PEEK_MS.duck + PEEK_MS.hiddenPause);
+      }, duckMs + pauseMs);
 
-      let total = PEEK_MS.duck + PEEK_MS.hiddenPause + riseMs;
+      let total = duckMs + pauseMs + riseMs;
       // 4. Celebrating: two soft hops, smaller each time.
       if (reaction.expression === 'celebrating') {
         const h = PEEK_MS.hops;
@@ -217,25 +244,37 @@ export function SiaPeek({ reaction, onPress, startHidden = false }: SiaPeekProps
       }}>
       <View style={styles.strip} pointerEvents="box-none">
         <Animated.View testID="sia-peek" style={[styles.sia, siaStyle]}>
-          <Pressable
-            onPress={() => {
-              hapticFeedback.light();
-              if (onPress) onPress();
-              else openCoach();
-            }}
-            onLongPress={() => {
-              hapticFeedback.purr();
-              if (reaction) play({ expression: 'loves', line: null });
-              else pet();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Chat with Sia"
-            accessibilityHint="Opens the nutrition coach"
-          >
-            <Animated.View style={[styles.breath, breathStyle]}>
+          {interactive ? (
+            <Pressable
+              onPress={() => {
+                hapticFeedback.light();
+                if (onPress) onPress();
+                else openCoach();
+              }}
+              onLongPress={() => {
+                hapticFeedback.purr();
+                if (reaction) play({ expression: 'loves', line: null });
+                else pet();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={accessibilityLabel}
+              accessibilityHint={accessibilityHint}
+            >
+              <Animated.View style={[styles.breath, breathStyle]}>
+                <Sia expression={expression} size={PEEK_SIZE} />
+              </Animated.View>
+            </Pressable>
+          ) : (
+            <Animated.View
+              style={[styles.breath, breathStyle]}
+              pointerEvents="none"
+              accessible={false}
+              importantForAccessibility="no-hide-descendants"
+              accessibilityElementsHidden
+            >
               <Sia expression={expression} size={PEEK_SIZE} />
             </Animated.View>
-          </Pressable>
+          )}
         </Animated.View>
       </View>
       <Animated.View style={[styles.paws, pawsStyle]} pointerEvents="none">

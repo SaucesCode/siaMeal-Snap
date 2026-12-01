@@ -64,42 +64,50 @@ export default function WelcomeScreen() {
         </ScrollView>
       </SafeAreaView>
 
-      <SafeAreaView edges={['bottom']} style={styles.panel}>
-        <SiaPeek reaction={hello} startHidden onPress={() => hapticFeedback.purr()} />
-        <Tap
-          onPress={continueWithGoogle}
-          disabled={googleBusy}
-          accessibilityRole="button"
-          accessibilityState={{ busy: googleBusy }}
-          style={({ pressed }) => [styles.button, styles.google, pressed && styles.pressed]}
-        >
-          {googleBusy ? (
-            <ActivityIndicator color={palette.text} />
-          ) : (
-            <>
-              <Ionicons name="logo-google" size={18} color={palette.text} />
-              <Text style={styles.googleText}>Continue with Google</Text>
-            </>
-          )}
-        </Tap>
-        <Tap
-          onPress={() => router.push({ pathname: '/(auth)/email', params: { mode: 'create' } } as any)}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.button, styles.email, pressed && styles.pressed]}
-        >
-          <Ionicons name="mail-outline" size={18} color={palette.pointText} />
-          <Text style={styles.emailText}>Continue with email</Text>
-        </Tap>
-        <Tap
-          onPress={() => router.push({ pathname: '/(auth)/email', params: { mode: 'signin' } } as any)}
-          accessibilityRole="button"
-          style={({ pressed }) => [styles.signIn, pressed && styles.pressed]}
-        >
-          <Text style={styles.signInText}>
-            Already have an account? <Text style={styles.signInStrong}>Sign in</Text>
-          </Text>
-        </Tap>
-      </SafeAreaView>
+      <View>
+        <SafeAreaView edges={['bottom']} style={styles.panel}>
+          <Tap
+            onPress={continueWithGoogle}
+            disabled={googleBusy}
+            accessibilityRole="button"
+            accessibilityState={{ busy: googleBusy }}
+            style={({ pressed }) => [styles.button, styles.google, pressed && styles.pressed]}
+          >
+            {googleBusy ? (
+              <ActivityIndicator color={palette.text} />
+            ) : (
+              <>
+                <Ionicons name="logo-google" size={18} color={palette.text} />
+                <Text style={styles.googleText}>Continue with Google</Text>
+              </>
+            )}
+          </Tap>
+          <Tap
+            onPress={() => router.push({ pathname: '/(auth)/email', params: { mode: 'create' } } as any)}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.button, styles.email, pressed && styles.pressed]}
+          >
+            <Ionicons name="mail-outline" size={18} color={palette.pointText} />
+            <Text style={styles.emailText}>Continue with email</Text>
+          </Tap>
+          <Tap
+            onPress={() => router.push({ pathname: '/(auth)/email', params: { mode: 'signin' } } as any)}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.signIn, pressed && styles.pressed]}
+          >
+            <Text style={styles.signInText}>
+              Already have an account? <Text style={styles.signInStrong}>Sign in</Text>
+            </Text>
+          </Tap>
+        </SafeAreaView>
+        <SiaPeek
+          reaction={hello}
+          startHidden
+          onPress={() => hapticFeedback.purr()}
+          accessibilityLabel="Pet Sia"
+          accessibilityHint="Makes Sia purr"
+        />
+      </View>
     </View>
   );
 }

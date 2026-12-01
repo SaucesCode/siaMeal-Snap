@@ -31,6 +31,8 @@ export interface WeeklySummary {
   weekLabel?: string;
 }
 
+export type DraftMealSource = 'camera' | 'gallery' | 'barcode' | 'text' | 'idea' | 'coach';
+
 interface MealState {
   /** Meals for selectedDate, the day open in History. */
   meals: Meal[];
@@ -39,12 +41,18 @@ interface MealState {
   todayMeals: Meal[];
   /** Local date todayMeals belongs to, so a list from before midnight is never treated as today's. */
   todayMealsDate: string;
+  /** True while today's meals are being fetched from the server. */
+  isTodayLoading: boolean;
+  /** Plain-language error when loading today's meals failed (null when healthy). */
+  todayError: string | null;
   /** The most recent meal logged on this device for today (drives Sia's reaction). */
   lastLoggedMeal: { id: string; name: string } | null;
   weeklySummary: WeeklySummary | null;
   draftMeal: {
     name: string;
     meal_type?: MealType;
+    /** Where the draft came from, so Review labels its exit and source honestly. */
+    source?: DraftMealSource;
     calories: number;
     protein_g: number;
     carbs_g: number;
@@ -181,6 +189,8 @@ export const useMealStore = create<MealState>((set, get) => ({
   selectedDate: getTodayString(),
   todayMeals: [],
   todayMealsDate: getTodayString(),
+  isTodayLoading: false,
+  todayError: null,
   lastLoggedMeal: null,
   weeklySummary: null,
   draftMeal: null,
@@ -214,6 +224,7 @@ export const useMealStore = create<MealState>((set, get) => ({
 
   fetchTodayMeals: async () => {
     const today = getTodayString();
+    set({ isTodayLoading: true, todayError: null });
 
     // Instant hydration from the on-device cache on a cold start.
     if (selectTodayMeals(get()).length === 0) {
@@ -229,8 +240,14 @@ export const useMealStore = create<MealState>((set, get) => ({
     }
 
     const merged = await loadMealsForDate(today, selectTodayMeals(get()));
-    if (!merged) return;
-    set({ todayMeals: merged, todayMealsDate: today });
+    if (!merged) {
+      set({
+        isTodayLoading: false,
+        todayError: "Couldn't load today's meals. Check your connection and try again.",
+      });
+      return;
+    }
+    set({ todayMeals: merged, todayMealsDate: today, isTodayLoading: false, todayError: null });
     persistTodayMeals(merged);
   },
 
@@ -558,7 +575,8 @@ export const useMealStore = create<MealState>((set, get) => ({
       }
 
       const { data, error } = await query.order('logged_at', { ascending: false }).limit(100);
-      if (error || !data) return [];
+      if (error) throw error;
+      if (!data) return [];
 
       const seen = new Set<string>();
       const uniqueMeals: Meal[] = [];
@@ -575,7 +593,7 @@ export const useMealStore = create<MealState>((set, get) => ({
       return uniqueMeals;
     } catch (err: any) {
       console.error('Error fetching recent meals:', err);
-      return [];
+      throw err;
     }
   },
 
@@ -639,6 +657,8 @@ export const useMealStore = create<MealState>((set, get) => ({
       selectedDate: getTodayString(),
       todayMeals: [],
       todayMealsDate: getTodayString(),
+      isTodayLoading: false,
+      todayError: null,
       lastLoggedMeal: null,
       weeklySummary: null,
       draftMeal: null,
