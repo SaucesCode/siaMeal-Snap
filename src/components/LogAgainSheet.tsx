@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Meal, MealType } from '../types';
 import { useMealStore } from '../stores/mealStore';
+import { useSafeInsets } from '../hooks/useSafeInsets';
 import { hapticFeedback } from '../utils/haptics';
 import { dayLabel } from '../utils/historyText';
 import { getLocalDateString } from '../utils/localDate';
@@ -20,20 +21,33 @@ interface LogAgainSheetProps {
 
 /** Recent meals of this type (last two weeks) to log again with one tap; searchable. */
 export function LogAgainSheet({ visible, mealType, mealLabel, onClose, onPick }: LogAgainSheetProps) {
+  const insets = useSafeInsets();
   const getRecentMeals = useMealStore((s) => s.getRecentMeals);
   const [meals, setMeals] = useState<Meal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    getRecentMeals(mealType, 25)
+      .then((rows) => {
+        setMeals(rows);
+      })
+      .catch(() => {
+        setMeals([]);
+        setError("Couldn't load your recent meals. Check your connection and try again.");
+      })
+      .finally(() => setLoading(false));
+  }, [getRecentMeals, mealType]);
+
   useEffect(() => {
     if (!visible) return;
-    setLoading(true);
     setQuery('');
-    getRecentMeals(mealType, 25)
-      .then(setMeals)
-      .finally(() => setLoading(false));
-  }, [visible, mealType]);
+    load();
+  }, [visible, load]);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -54,9 +68,9 @@ export function LogAgainSheet({ visible, mealType, mealLabel, onClose, onPick }:
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.wrap}>
-        <Tap style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={styles.sheet} accessibilityViewIsModal>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.wrap}>
+        <Tap style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View style={[styles.sheet, { paddingBottom: Math.max(space[6], insets.bottom + space[3]) }]} accessibilityViewIsModal>
           <View style={styles.header}>
             <Text style={styles.title} accessibilityRole="header">
               Log {mealLabel.toLowerCase()} again
@@ -73,25 +87,40 @@ export function LogAgainSheet({ visible, mealType, mealLabel, onClose, onPick }:
               onChangeText={setQuery}
               placeholder="Search your meals"
               placeholderTextColor={palette.textMuted}
+              returnKeyType="search"
               accessibilityLabel="Search your meals"
               style={styles.searchInput}
             />
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled">
-            {loading ? (
-              <ActivityIndicator color={palette.text} style={styles.loading} />
-            ) : shown.length === 0 ? (
-              <View style={styles.empty}>
-                <Sia expression="resting" size={64} animated={false} />
-                <Text style={styles.emptyText}>
-                  {query ? `No ${mealLabel.toLowerCase()} matches "${query}".` : `No ${mealLabel.toLowerCase()} logged in the last two weeks.`}
-                </Text>
-              </View>
-            ) : (
-              shown.map((meal) => (
+          {loading ? (
+            <ActivityIndicator color={palette.text} style={styles.loading} />
+          ) : error ? (
+            <View style={styles.empty} accessibilityLiveRegion="polite">
+              <Sia expression="puzzled" size={64} animated={false} />
+              <Text style={styles.emptyText}>{error}</Text>
+              <Tap onPress={load} accessibilityRole="button" style={({ pressed }) => [styles.retry, pressed && styles.pressed]}>
+                <Text style={styles.retryText}>Try again</Text>
+              </Tap>
+            </View>
+          ) : (
+            <FlatList
+              data={shown}
+              keyExtractor={(meal) => meal.id}
+              style={styles.list}
+              contentContainerStyle={styles.listContent}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              ListEmptyComponent={
+                <View style={styles.empty}>
+                  <Sia expression="resting" size={64} animated={false} />
+                  <Text style={styles.emptyText}>
+                    {query ? `No ${mealLabel.toLowerCase()} matches "${query}".` : `No ${mealLabel.toLowerCase()} logged in the last two weeks.`}
+                  </Text>
+                </View>
+              }
+              renderItem={({ item: meal }) => (
                 <Tap
-                  key={meal.id}
                   onPress={() => pick(meal)}
                   disabled={busyId !== null}
                   accessibilityRole="button"
@@ -116,9 +145,9 @@ export function LogAgainSheet({ visible, mealType, mealLabel, onClose, onPick }:
                     </Text>
                   )}
                 </Tap>
-              ))
-            )}
-          </ScrollView>
+              )}
+            />
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -159,6 +188,16 @@ const styles = StyleSheet.create({
   loading: { marginVertical: space[8] },
   empty: { alignItems: 'center', paddingVertical: space[6] },
   emptyText: { fontFamily: type.bodySemibold, fontSize: type.size.body, color: palette.textMuted, textAlign: 'center', marginTop: space[3] },
+  retry: {
+    minHeight: 44,
+    paddingHorizontal: space[6],
+    marginTop: space[4],
+    borderRadius: radius.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: palette.point,
+  },
+  retryText: { fontFamily: type.bodyBold, fontSize: type.size.secondary, color: palette.pointText },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

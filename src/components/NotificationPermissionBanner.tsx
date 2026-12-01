@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { getNotificationStatus, requestNotificationPermission } from '../services/notificationService';
+import { getNotificationStatus, markNotificationPromptDismissed, requestNotificationPermission } from '../services/notificationService';
 import { useAuthStore } from '../stores/authStore';
 import { hapticFeedback } from '../utils/haptics';
 import { Tap } from './Tap';
@@ -30,13 +30,19 @@ export function NotificationPermissionBanner() {
     setVisible(false);
   };
 
+  const dismiss = () => {
+    hapticFeedback.light();
+    setVisible(false);
+    markNotificationPromptDismissed();
+  };
+
   return (
     <View style={styles.card}>
       <View style={styles.row}>
         <Ionicons name="notifications-outline" size={20} color={palette.text} />
         <Text style={styles.title}>Want a nudge at mealtimes?</Text>
         <Tap
-          onPress={() => setVisible(false)}
+          onPress={dismiss}
           accessibilityRole="button"
           accessibilityLabel="Not now"
           style={({ pressed }) => [styles.close, pressed && styles.pressed]}
@@ -49,7 +55,7 @@ export function NotificationPermissionBanner() {
         <Tap onPress={enable} disabled={busy} accessibilityRole="button" style={({ pressed }) => [styles.primary, pressed && styles.pressed]}>
           {busy ? <ActivityIndicator color={palette.pointText} /> : <Text style={styles.primaryText}>Turn on reminders</Text>}
         </Tap>
-        <Tap onPress={() => setVisible(false)} accessibilityRole="button" style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
+        <Tap onPress={dismiss} accessibilityRole="button" style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
           <Text style={styles.secondaryText}>Not now</Text>
         </Tap>
       </View>

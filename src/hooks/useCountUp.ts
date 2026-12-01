@@ -18,12 +18,18 @@ export function useCountUp(value: number, durationMs: number): number {
       return;
     }
     const start = Date.now();
+    let lastEmit = 0;
     let frame = 0;
     const tick = () => {
-      const p = Math.min(1, (Date.now() - start) / durationMs);
+      const now = Date.now();
+      const p = Math.min(1, (now - start) / durationMs);
       const next = Math.round(from + (value - from) * (1 - (1 - p) ** 3));
-      shownRef.current = next;
-      setShown(next);
+      // Throttle intermediate React updates to ~20 fps so SVG rings don't re-render every frame.
+      if (next !== shownRef.current && (p >= 1 || now - lastEmit >= 48)) {
+        lastEmit = now;
+        shownRef.current = next;
+        setShown(next);
+      }
       if (p < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);

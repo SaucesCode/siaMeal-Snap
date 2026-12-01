@@ -43,6 +43,7 @@ export function NextMealIdea({ targets, consumed, loggedMeals }: NextMealIdeaPro
     setDraftMeal({
       name: idea.name,
       meal_type: idea.mealType,
+      source: 'idea',
       calories: idea.calories,
       protein_g: idea.protein_g,
       carbs_g: idea.carbs_g,

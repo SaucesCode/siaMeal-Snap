@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -10,7 +10,7 @@ import { ActivityLevel, DietType, Gender, GoalPace } from '../../types';
 import { ACTIVITY_LEVELS, DIET_STYLES, GOAL_OPTIONS, calculateNutritionTargets } from '../../utils/nutrition';
 import { validateBody, type BodyErrors } from '../../utils/bodyValidation';
 import { mealReminderTimes, onboardingSteps, validateGoalWeight, weeksToGoal, type StepId } from '../../features/onboarding/flow';
-import { requestNotificationPermission } from '../../services/notificationService';
+import { markNotificationPromptDismissed, requestNotificationPermission } from '../../services/notificationService';
 import { hapticFeedback } from '../../utils/haptics';
 import { Sia, type SiaExpression } from '../../components/sia';
 import { CalorieEyeRing } from '../../components/CalorieEyeRing';
@@ -58,6 +58,8 @@ export default function OnboardingScreen() {
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
   const [saving, setSaving] = useState(false);
+  const heightRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const weightRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
 
   const goal = GOAL_OPTIONS.find((g) => g.pace === goalPace) || GOAL_OPTIONS[0];
   const steps = useMemo(() => onboardingSteps({ hasName: knownName !== '', goal: goal.goal }), [knownName, goal.goal]);
@@ -100,18 +102,34 @@ export default function OnboardingScreen() {
     }
     hapticFeedback.light();
     setError(null);
-    if (step === 'meals' && remind && chosenTimes.length > 0) {
-      // Asked here, where the reason is on screen; a "no" doesn't stop onboarding.
-      await requestNotificationPermission(chosenTimes);
+    if (step === 'meals') {
+      if (remind && chosenTimes.length > 0) {
+        // Asked here, where the reason is on screen; a "no" doesn't stop onboarding.
+        await requestNotificationPermission(chosenTimes);
+      } else {
+        // Respect an explicit opt-out so Today doesn't immediately re-ask for reminders.
+        await markNotificationPromptDismissed?.();
+      }
     }
     setIndex((i) => Math.min(i + 1, steps.length - 1));
   };
 
-  const back = () => {
+  const back = useCallback(() => {
     hapticFeedback.light();
     setError(null);
     setIndex((i) => Math.max(0, i - 1));
-  };
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (index > 0) {
+        back();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [index, back]);
 
   const finish = async (destination: '/(tabs)/camera' | '/(tabs)') => {
     if (!targets) return;
@@ -169,16 +187,18 @@ export default function OnboardingScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar barStyle="dark-content" />
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.top}>
           <Tap
             onPress={back}
             disabled={index === 0}
             accessibilityRole="button"
             accessibilityLabel="Back"
+            accessibilityElementsHidden={index === 0}
+            importantForAccessibility={index === 0 ? 'no-hide-descendants' : 'auto'}
             style={[styles.back, index === 0 && styles.hidden]}
           >
-            <Ionicons name="chevron-back" size={24} color={palette.text} />
+            <Ionicons name={Platform.OS === 'android' ? 'arrow-back' : 'chevron-back'} size={24} color={palette.text} />
           </Tap>
           <View style={styles.progress} accessibilityLabel={`Step ${index + 1} of ${steps.length}`} accessible>
             {steps.map((s, i) => (
@@ -188,7 +208,7 @@ export default function OnboardingScreen() {
           <Text style={styles.count}>{`${index + 1} of ${steps.length}`}</Text>
         </View>
 
-        <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           {step !== 'plan' && <Sia expression={STEP_FACE[step]} size={72} />}
           <Text style={styles.question} accessibilityRole="header">
             {question[step]}
@@ -207,6 +227,7 @@ export default function OnboardingScreen() {
               accessibilityLabel="Your name"
               autoCapitalize="words"
               maxLength={40}
+              returnKeyType="next"
               style={[styles.bigInput, error ? styles.inputError : null]}
               onSubmitEditing={next}
               autoFocus
@@ -221,7 +242,7 @@ export default function OnboardingScreen() {
                     key={g}
                     onPress={() => setGender(g)}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: gender === g }}
+                    accessibilityState={{ checked: gender === g, selected: gender === g }}
                     style={[styles.segmentItem, gender === g && styles.segmentOn]}
                   >
                     <Text style={[styles.segmentText, gender === g && styles.segmentTextOn]}>{g === 'male' ? 'Male' : 'Female'}</Text>
@@ -230,15 +251,16 @@ export default function OnboardingScreen() {
               </View>
               {(
                 [
-                  { key: 'age', label: 'Age', unit: 'years', value: ageStr, set: setAgeStr, ph: '26' },
-                  { key: 'height', label: 'Height', unit: 'cm', value: heightStr, set: setHeightStr, ph: '165' },
-                  { key: 'weight', label: 'Weight', unit: 'kg', value: weightStr, set: setWeightStr, ph: '62' },
+                  { key: 'age', label: 'Age', unit: 'years', value: ageStr, set: setAgeStr, ph: '26', kb: 'number-pad' as const, ret: 'next' as const, ref: undefined, onSubmit: () => heightRef.current?.focus() },
+                  { key: 'height', label: 'Height', unit: 'cm', value: heightStr, set: setHeightStr, ph: '165', kb: 'decimal-pad' as const, ret: 'next' as const, ref: heightRef, onSubmit: () => weightRef.current?.focus() },
+                  { key: 'weight', label: 'Weight', unit: 'kg', value: weightStr, set: setWeightStr, ph: '62', kb: 'decimal-pad' as const, ret: 'done' as const, ref: weightRef, onSubmit: next },
                 ] as const
               ).map((f) => (
                 <View key={f.key}>
                   <Text style={styles.label}>{f.label}</Text>
                   <View style={[styles.field, bodyErrors[f.key] ? styles.inputError : null]}>
                     <TextInput
+                      ref={f.ref}
                       value={f.value}
                       onChangeText={(t) => {
                         f.set(t);
@@ -246,13 +268,19 @@ export default function OnboardingScreen() {
                       }}
                       placeholder={f.ph}
                       placeholderTextColor={palette.textMuted}
-                      keyboardType="decimal-pad"
+                      keyboardType={f.kb}
+                      returnKeyType={f.ret}
+                      onSubmitEditing={f.onSubmit}
                       accessibilityLabel={`${f.label} in ${f.unit}`}
                       style={styles.fieldInput}
                     />
                     <Text style={styles.unit}>{f.unit}</Text>
                   </View>
-                  {bodyErrors[f.key] ? <Text style={styles.error}>{bodyErrors[f.key]}</Text> : null}
+                  {bodyErrors[f.key] ? (
+                    <Text style={styles.error} accessibilityLiveRegion="polite">
+                      {bodyErrors[f.key]}
+                    </Text>
+                  ) : null}
                 </View>
               ))}
             </View>
@@ -286,6 +314,8 @@ export default function OnboardingScreen() {
                   placeholder={String(goal.goal === 'muscle_gain' ? Math.round(weight + 3) : Math.round(weight - 5))}
                   placeholderTextColor={palette.textMuted}
                   keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  onSubmitEditing={next}
                   accessibilityLabel="Goal weight in kg"
                   style={styles.fieldInput}
                   autoFocus
@@ -315,16 +345,18 @@ export default function OnboardingScreen() {
           {step === 'meals' && (
             <View style={styles.gap}>
               <MealTimes value={meals} onChange={setMeals} />
-              <View style={styles.remindRow}>
-                <Text style={styles.remindText}>Remind me at these times</Text>
-                <Switch
-                  value={remind}
-                  onValueChange={setRemind}
-                  accessibilityLabel="Remind me at these times"
-                  trackColor={{ false: palette.line, true: palette.leafOnLight }}
-                  thumbColor={palette.surface}
-                />
-              </View>
+              {chosenTimes.length > 0 && (
+                <View style={styles.remindRow}>
+                  <Text style={styles.remindText}>Remind me at these times</Text>
+                  <Switch
+                    value={remind}
+                    onValueChange={setRemind}
+                    accessibilityLabel="Remind me at these times"
+                    trackColor={{ false: palette.line, true: palette.leafOnLight }}
+                    thumbColor={palette.surface}
+                  />
+                </View>
+              )}
             </View>
           )}
 
@@ -368,7 +400,11 @@ export default function OnboardingScreen() {
             </View>
           )}
 
-          {error && step !== 'body' ? <Text style={styles.error}>{error}</Text> : null}
+          {error && step !== 'body' ? (
+            <Text style={styles.error} accessibilityLiveRegion="polite">
+              {error}
+            </Text>
+          ) : null}
         </ScrollView>
 
         <View style={styles.footer}>

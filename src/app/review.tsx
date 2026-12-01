@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -21,12 +22,14 @@ import { useCoachStore } from '../stores/coachStore';
 import { useMealImageSource } from '../lib/mealImages';
 import { CalorieEyeRing } from '../components/CalorieEyeRing';
 import { MacroAfterBar } from '../components/MacroAfterBar';
+import { MealTypePickerSheet } from '../components/MealTypePickerSheet';
+import { Sia } from '../components/sia';
 import { PhotoLabels } from '../features/review/PhotoLabels';
 import { PlateBreakdown } from '../features/review/PlateBreakdown';
 import { SiaPeek } from '../features/sia/SiaPeek';
 import { PEEK_SHOWN_Y, PEEK_SIZE } from '../features/sia/peekMotion';
 import type { SiaReaction } from '../features/sia/siaReactions';
-import { MEAL_TYPES, mealTypeLabel } from '../constants/mealTypes';
+import { mealTypeLabel } from '../constants/mealTypes';
 import { MealType } from '../types';
 import { getDefaultMealType, reconcileCaloriesWithMacros } from '../utils/nutrition';
 import { itemsMeal, mealFit, scaleMacros, siaTake, type Macros } from '../utils/reviewMath';
@@ -49,11 +52,6 @@ const MACRO_FIELDS: Array<{ key: keyof Macros; label: string; unit: string }> = 
 ];
 const nf = new Intl.NumberFormat('en-US');
 
-const nextMealType = (t: MealType): MealType => {
-  const i = MEAL_TYPES.findIndex((m) => m.type === t);
-  return MEAL_TYPES[(i + 1) % MEAL_TYPES.length].type;
-};
-
 /** Check what the AI found and save it: the meal fills today's eye ring, one portion row, one Save. */
 export default function ReviewScreen() {
   const router = useRouter();
@@ -73,6 +71,7 @@ export default function ReviewScreen() {
   const [foodItems, setFoodItems] = useState<string[]>([]);
   const [newItem, setNewItem] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [mealPickerOpen, setMealPickerOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   /** How much of each food Sia found (0 = removed). */
   const [itemMults, setItemMults] = useState<number[]>([]);
@@ -122,7 +121,25 @@ export default function ReviewScreen() {
   // Sia's face follows how this meal fits; a new face makes her duck and pop up again.
   const siaReaction = useMemo<SiaReaction>(() => ({ expression: fit.expression, line: null, spot: 'right' }), [fit.expression]);
 
-  if (!draftMeal) return null;
+  if (!draftMeal) {
+    return (
+      <SafeAreaView style={styles.emptyScreen} edges={['top', 'left', 'right', 'bottom']}>
+        <StatusBar barStyle="dark-content" />
+        <Sia expression="resting" size={88} animated={false} />
+        <Text style={styles.emptyTitle} accessibilityRole="header">
+          No meal to review
+        </Text>
+        <Text style={styles.emptyBody}>Snap a photo, scan a barcode, or type a meal from Today to review it here.</Text>
+        <Tap
+          onPress={() => router.replace('/(tabs)' as any)}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.emptyButton, pressed && styles.pressed]}
+        >
+          <Text style={styles.saveText}>Back to Today</Text>
+        </Tap>
+      </SafeAreaView>
+    );
+  }
 
   const choosePortion = (value: number) => {
     hapticFeedback.selection();
@@ -205,28 +222,37 @@ export default function ReviewScreen() {
     return n > 0 ? [`${label} ${nf.format(n)} ${unit}`] : [];
   });
   const status = fit.over > 0 ? `${nf.format(fit.over)} over after` : `${nf.format(fit.left)} left after`;
+  const isCameraPhoto = draftMeal.source === 'camera' || (!draftMeal.source && Boolean(draftMeal.image_url));
+  const exitLabel = isCameraPhoto ? 'Retake' : 'Cancel';
+  const sourceCaption =
+    draftMeal.source === 'barcode'
+      ? 'From package label.'
+      : draftMeal.source === 'camera' || draftMeal.source === 'gallery' || (!draftMeal.source && Boolean(draftMeal.image_url))
+        ? 'Estimated from your photo.'
+        : 'Estimated values.';
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <StatusBar barStyle="dark-content" />
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <View style={styles.header}>
           <Tap
-            onPress={() => goBackOr(router, '/(tabs)/camera')}
+            onPress={() => goBackOr(router, isCameraPhoto ? '/(tabs)/camera' : '/(tabs)')}
             accessibilityRole="button"
-            accessibilityLabel="Retake"
+            accessibilityLabel={exitLabel}
             style={({ pressed }) => [styles.headerButton, pressed && styles.pressed]}
           >
             <Ionicons name="close" size={20} color={palette.text} />
-            <Text style={styles.headerText}>Retake</Text>
+            <Text style={styles.headerText}>{exitLabel}</Text>
           </Tap>
           <Tap
             onPress={() => {
               hapticFeedback.selection();
-              setMealType(nextMealType(mealType));
+              setMealPickerOpen(true);
             }}
             accessibilityRole="button"
             accessibilityLabel={`Meal: ${mealTypeLabel(mealType)}`}
-            accessibilityHint="Changes to the next meal"
+            accessibilityHint="Opens meal options"
             style={({ pressed }) => [styles.mealChip, pressed && styles.pressed]}
           >
             <Text style={styles.mealChipText}>{mealTypeLabel(mealType)}</Text>
@@ -234,7 +260,7 @@ export default function ReviewScreen() {
           </Tap>
         </View>
 
-        <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView style={styles.flex} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           {imageSource && (
             <View style={hasItems ? styles.photoTall : styles.photo}>
               <Image source={imageSource} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityIgnoresInvertColors />
@@ -257,7 +283,11 @@ export default function ReviewScreen() {
             />
             <Ionicons name="pencil" size={16} color={palette.textMuted} />
           </View>
-          {nameError && <Text style={styles.error}>Give it a name</Text>}
+          {nameError && (
+            <Text style={styles.error} accessibilityLiveRegion="polite">
+              Give it a name
+            </Text>
+          )}
           {hasItems && (
             <Text style={styles.take}>
               <Text style={styles.takeWho}>Sia: </Text>
@@ -332,7 +362,7 @@ export default function ReviewScreen() {
                   key={p.value}
                   onPress={() => choosePortion(p.value)}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
+                  accessibilityState={{ checked: on, selected: on }}
                   accessibilityLabel={`Portion ${p.label}`}
                   style={({ pressed }) => [styles.portion, on && styles.portionOn, pressed && styles.pressed]}
                 >
@@ -364,6 +394,7 @@ export default function ReviewScreen() {
                         value={String(meal[f.key])}
                         onChangeText={(t) => editNumber(f.key, t)}
                         keyboardType="numeric"
+                        returnKeyType="done"
                         accessibilityLabel={`${f.label} in ${f.unit === 'g' ? 'grams' : 'calories'}`}
                         style={styles.fieldInput}
                         selectTextOnFocus
@@ -419,8 +450,12 @@ export default function ReviewScreen() {
         </ScrollView>
 
         <View style={styles.footer}>
-          {itemsError && <Text style={[styles.error, styles.centered]}>Add at least one food</Text>}
-          <Text style={styles.caption}>{draftMeal.image_url ? 'Estimated from your photo.' : 'Estimated values.'}</Text>
+          {itemsError && (
+            <Text style={[styles.error, styles.centered]} accessibilityLiveRegion="polite">
+              Add at least one food
+            </Text>
+          )}
+          <Text style={styles.caption}>{sourceCaption}</Text>
           <Tap
             onPress={save}
             disabled={isSaving}
@@ -432,12 +467,39 @@ export default function ReviewScreen() {
           </Tap>
         </View>
       </KeyboardAvoidingView>
+
+      <MealTypePickerSheet
+        visible={mealPickerOpen}
+        value={mealType}
+        onSelect={setMealType}
+        onClose={() => setMealPickerOpen(false)}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.bg },
+  emptyScreen: { flex: 1, backgroundColor: palette.bg, alignItems: 'center', justifyContent: 'center', padding: space[6] },
+  emptyTitle: { fontFamily: type.display, fontSize: type.size.title, color: palette.text, marginTop: space[4] },
+  emptyBody: {
+    fontFamily: type.body,
+    fontSize: type.size.body,
+    lineHeight: 21,
+    color: palette.textMuted,
+    textAlign: 'center',
+    marginTop: space[2],
+    maxWidth: 300,
+  },
+  emptyButton: {
+    minHeight: 52,
+    paddingHorizontal: space[8],
+    marginTop: space[6],
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.full,
+    backgroundColor: palette.point,
+  },
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
   header: {
@@ -544,7 +606,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space[1],
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: space[3],
     borderRadius: radius.full,
     backgroundColor: palette.surface,

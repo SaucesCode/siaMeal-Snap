@@ -11,6 +11,7 @@ export function Field({
   secure,
   value,
   onText,
+  inputRef,
   ...input
 }: {
   label: string;
@@ -18,6 +19,7 @@ export function Field({
   secure?: boolean;
   value: string;
   onText: (t: string) => void;
+  inputRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>;
 } & Omit<React.ComponentProps<typeof TextInput>, 'value' | 'onChangeText' | 'onChange'>) {
   const [hidden, setHidden] = useState(true);
   return (
@@ -25,6 +27,7 @@ export function Field({
       <Text style={styles.label}>{label}</Text>
       <View style={[styles.inputBox, error ? styles.inputError : null]}>
         <TextInput
+          ref={inputRef}
           value={value}
           onChangeText={onText}
           secureTextEntry={secure && hidden}

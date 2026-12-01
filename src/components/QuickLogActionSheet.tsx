@@ -1,8 +1,9 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Modal, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { MealType } from '../types';
 import { hapticFeedback } from '../utils/haptics';
+import { useSafeInsets } from '../hooks/useSafeInsets';
 import { Tap } from './Tap';
 import { palette, radius, space, type } from '../theme';
 
@@ -32,6 +33,7 @@ export function QuickLogActionSheet({
   onSelectGallery,
   onSelectLogAgain,
 }: QuickLogActionSheetProps) {
+  const insets = useSafeInsets();
   if (!visible) return null;
 
   const choose = (fn: (t: MealType) => void) => {
@@ -51,37 +53,39 @@ export function QuickLogActionSheet({
   ];
 
   return (
-    <View style={styles.overlay}>
-      <Tap style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-      <View style={styles.sheet} accessibilityViewIsModal>
-        <View style={styles.header}>
-          <Text style={styles.title} accessibilityRole="header">
-            Add {categoryTitle.toLowerCase()}
-          </Text>
-          <Tap onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
-            <Ionicons name="close" size={22} color={palette.text} />
-          </Tap>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <Tap style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View style={[styles.sheet, { paddingBottom: Math.max(space[6], insets.bottom + space[3]) }]} accessibilityViewIsModal>
+          <View style={styles.header}>
+            <Text style={styles.title} accessibilityRole="header">
+              Add {categoryTitle.toLowerCase()}
+            </Text>
+            <Tap onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" style={({ pressed }) => [styles.close, pressed && styles.pressed]}>
+              <Ionicons name="close" size={22} color={palette.text} />
+            </Tap>
+          </View>
+          {options.map((o) => (
+            <Tap
+              key={o.title}
+              onPress={o.onPress}
+              accessibilityRole="button"
+              accessibilityHint={o.detail}
+              style={({ pressed }) => [styles.option, o.primary && styles.optionPrimary, pressed && styles.pressed]}
+            >
+              <View style={[styles.icon, o.primary && styles.iconPrimary]}>
+                <Ionicons name={o.icon} size={20} color={o.primary ? palette.shutterGlyph : palette.text} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={[styles.optionTitle, o.primary && styles.optionTitlePrimary]}>{o.title}</Text>
+                <Text style={[styles.optionDetail, o.primary && styles.optionDetailPrimary]}>{o.detail}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={o.primary ? palette.pointMuted : palette.textMuted} />
+            </Tap>
+          ))}
         </View>
-        {options.map((o) => (
-          <Tap
-            key={o.title}
-            onPress={o.onPress}
-            accessibilityRole="button"
-            accessibilityHint={o.detail}
-            style={({ pressed }) => [styles.option, o.primary && styles.optionPrimary, pressed && styles.pressed]}
-          >
-            <View style={[styles.icon, o.primary && styles.iconPrimary]}>
-              <Ionicons name={o.icon} size={20} color={o.primary ? palette.shutterGlyph : palette.text} />
-            </View>
-            <View style={styles.flex}>
-              <Text style={[styles.optionTitle, o.primary && styles.optionTitlePrimary]}>{o.title}</Text>
-              <Text style={[styles.optionDetail, o.primary && styles.optionDetailPrimary]}>{o.detail}</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={o.primary ? palette.pointMuted : palette.textMuted} />
-          </Tap>
-        ))}
       </View>
-    </View>
+    </Modal>
   );
 }
 

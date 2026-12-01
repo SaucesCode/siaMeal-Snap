@@ -6,6 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Meal, MealType } from '../types';
 import { useMealStore } from '../stores/mealStore';
 import { useMealImageSource } from '../lib/mealImages';
+import { useSafeInsets } from '../hooks/useSafeInsets';
 import { MEAL_TYPES, mealTypeLabel } from '../constants/mealTypes';
 import { hapticFeedback } from '../utils/haptics';
 import { Tap } from './Tap';
@@ -30,6 +31,7 @@ type FieldKey = (typeof FIELDS)[number]['key'];
 
 /** A logged meal: see it, log it again today, ask Sia, edit or delete. */
 export function MealDetailModal({ meal, visible, onClose, onAskCoach, onDuplicate }: MealDetailModalProps) {
+  const insets = useSafeInsets();
   const { updateMeal, deleteMeal, duplicateMeal } = useMealStore(
     useShallow((s) => ({ updateMeal: s.updateMeal, deleteMeal: s.deleteMeal, duplicateMeal: s.duplicateMeal }))
   );
@@ -132,8 +134,8 @@ export function MealDetailModal({ meal, visible, onClose, onAskCoach, onDuplicat
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.wrap}>
-        <Tap style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={styles.sheet} accessibilityViewIsModal>
+        <Tap style={styles.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+        <View style={[styles.sheet, { paddingBottom: Math.max(space[6], insets.bottom + space[3]) }]} accessibilityViewIsModal>
           <View style={styles.header}>
             <View style={styles.flex}>
               <Text style={styles.kicker}>
@@ -148,7 +150,7 @@ export function MealDetailModal({ meal, visible, onClose, onAskCoach, onDuplicat
             </Tap>
           </View>
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {imageSource && !imageError && !editing && (
               <Image
                 source={imageSource}

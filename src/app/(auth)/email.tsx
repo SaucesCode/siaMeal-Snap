@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { appReturnUrl } from '../../features/auth/returnUrl';
@@ -28,6 +28,8 @@ export default function EmailScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const passwordRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const confirmRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
   const creating = mode === 'create';
   const forgot = mode === 'forgot';
 
@@ -93,7 +95,7 @@ export default function EmailScreen() {
             ? 'There’s already an account with that email. Sign in instead.'
             : /rate limit|too many|security purposes/i.test(message)
               ? 'Too many tries. Wait a minute, then try again.'
-              : message || 'Something went wrong. Please try again.'
+              : message || "Couldn't reach SiaMeal right now. Check your connection and try again."
       );
     } finally {
       setBusy(false);
@@ -103,22 +105,22 @@ export default function EmailScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <StatusBar barStyle="dark-content" />
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <Tap onPress={() => goBackOr(router, '/(auth)/login')} accessibilityRole="button" accessibilityLabel="Back" style={styles.back}>
-            <Ionicons name="chevron-back" size={24} color={palette.text} />
+            <Ionicons name={Platform.OS === 'android' ? 'arrow-back' : 'chevron-back'} size={24} color={palette.text} />
           </Tap>
           <Sia expression={creating ? 'happy' : forgot ? 'puzzled' : 'resting'} size={72} />
-          <Text style={styles.title} accessibilityRole="header">
-            {creating ? 'Create your account' : forgot ? 'Reset your password' : 'Welcome back'}
+          <Text style={[styles.title, !creating && !forgot && styles.titleTight]} accessibilityRole="header">
+            {creating ? 'Create your account' : forgot ? 'Reset your password' : 'Sign in with email'}
           </Text>
-          <Text style={styles.subtitle}>
-            {creating
-              ? 'Takes a minute. Sia will set up your plan next.'
-              : forgot
-                ? 'Enter your account email and we’ll send you a link to set a new password.'
-                : 'Sign in to pick up where you left off.'}
-          </Text>
+          {(creating || forgot) && (
+            <Text style={styles.subtitle}>
+              {creating
+                ? 'Takes a minute. Sia will set up your plan next.'
+                : 'Enter your account email and we’ll send you a link to set a new password.'}
+            </Text>
+          )}
 
           {notice ? (
             <View style={styles.notice} accessibilityLiveRegion="polite">
@@ -140,9 +142,12 @@ export default function EmailScreen() {
             autoCapitalize="none"
             autoComplete="email"
             textContentType="emailAddress"
+            returnKeyType={forgot ? 'send' : 'next'}
+            onSubmitEditing={() => (forgot ? submit() : passwordRef.current?.focus())}
           />
           {!forgot && (
           <Field
+            inputRef={passwordRef}
             label="Password"
             secure
             value={password}
@@ -154,6 +159,8 @@ export default function EmailScreen() {
             placeholder={creating ? 'At least 6 characters' : 'Your password'}
             autoComplete={creating ? 'new-password' : 'current-password'}
             textContentType={creating ? 'newPassword' : 'password'}
+            returnKeyType={creating ? 'next' : 'go'}
+            onSubmitEditing={() => (creating ? confirmRef.current?.focus() : submit())}
           />
           )}
           {mode === 'signin' && (
@@ -163,6 +170,7 @@ export default function EmailScreen() {
           )}
           {creating && (
             <Field
+              inputRef={confirmRef}
               label="Confirm password"
               secure
               value={confirm}
@@ -174,6 +182,7 @@ export default function EmailScreen() {
               placeholder="Type it again"
               autoComplete="new-password"
               textContentType="newPassword"
+              returnKeyType="go"
               onSubmitEditing={submit}
             />
           )}
@@ -221,6 +230,7 @@ const styles = StyleSheet.create({
   content: { width: '100%', maxWidth: 480, alignSelf: 'center', paddingHorizontal: space[6], paddingBottom: space[8] },
   back: { width: 44, height: 44, justifyContent: 'center', marginLeft: -space[2], marginBottom: space[2] },
   title: { fontFamily: type.display, fontSize: type.size.title + 4, color: palette.text, marginTop: space[3] },
+  titleTight: { marginBottom: space[4] },
   subtitle: { fontFamily: type.body, fontSize: type.size.body, lineHeight: 21, color: palette.textMuted, marginTop: space[1], marginBottom: space[4] },
   notice: {
     flexDirection: 'row',

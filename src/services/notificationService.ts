@@ -78,6 +78,15 @@ export async function getNotificationStatus(): Promise<NotificationState> {
   }
 }
 
+/** Remember that the user already saw and declined or dismissed the reminder prompt. */
+export async function markNotificationPromptDismissed(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY_NOTIF_PROMPTED, 'true');
+  } catch (err) {
+    console.warn('[NotificationService] Could not save dismissal:', err);
+  }
+}
+
 /**
  * Request notification permissions from user and toggle active reminder schedules.
  */

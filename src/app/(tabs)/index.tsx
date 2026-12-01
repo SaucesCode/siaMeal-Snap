@@ -1,7 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useShallow } from 'zustand/react/shallow';
@@ -64,11 +64,12 @@ function MealsSkeleton() {
 export default function TodayScreen() {
   const router = useRouter();
   const { user, profile } = useAuthStore(useShallow((s) => ({ user: s.user, profile: s.profile })));
-  const { meals, isLoading, fetchTodayMeals, deleteMeal, setDraftMeal, fetchWeeklyStats, duplicateMeal, getYesterdayMeals } =
+  const { meals, isTodayLoading, todayError, fetchTodayMeals, deleteMeal, setDraftMeal, fetchWeeklyStats, duplicateMeal, getYesterdayMeals } =
     useMealStore(
       useShallow((s) => ({
         meals: selectTodayMeals(s),
-        isLoading: s.isLoading,
+        isTodayLoading: s.isTodayLoading,
+        todayError: s.todayError,
         fetchTodayMeals: s.fetchTodayMeals,
         deleteMeal: s.deleteMeal,
         setDraftMeal: s.setDraftMeal,
@@ -87,6 +88,7 @@ export default function TodayScreen() {
   const [textModalVisible, setTextModalVisible] = useState(false);
   const [selectedMeal, setSelectedMeal] = useState<Meal | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [pickingPhoto, setPickingPhoto] = useState(false);
   const [toast, setToast] = useState<ToastConfig | null>(null);
   const [actionSheetCategory, setActionSheetCategory] = useState<SheetCategory | null>(null);
   const [logAgainCategory, setLogAgainCategory] = useState<SheetCategory | null>(null);
@@ -118,6 +120,12 @@ export default function TodayScreen() {
     loadTodayWater();
     loadYesterday();
   }, [todayStr]);
+
+  useFocusEffect(
+    useCallback(() => {
+      StatusBar.setBarStyle('dark-content');
+    }, [])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -192,6 +200,7 @@ export default function TodayScreen() {
   };
 
   const handlePickGallery = async (mealType: MealType) => {
+    if (pickingPhoto) return;
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -208,34 +217,43 @@ export default function TodayScreen() {
 
       const selectedUri = picked.assets[0].uri;
       hapticFeedback.medium();
-      setToast({ title: 'Looking at your photo…', message: 'Usually takes a few seconds.', type: 'info' });
+      setPickingPhoto(true);
 
       const { base64, uri: compressedUri } = await compressImage(selectedUri);
       const result = await analyzeMealPhoto(base64);
       setDraftMeal({
         name: result.meal_name || 'Logged Meal',
         meal_type: mealType,
+        source: 'gallery',
         calories: result.calories,
         protein_g: result.protein_g,
         carbs_g: result.carbs_g,
         fat_g: result.fat_g,
+        fiber_g: result.fiber_g,
+        sugar_g: result.sugar_g,
+        sodium_mg: result.sodium_mg,
         food_items: result.ingredients,
+        items: result.items,
         image_url: compressedUri || selectedUri,
+        confidence_score: result.confidence_score,
+        portion_notes: result.portion_notes,
+        dietary_tags: result.dietary_tags,
+        feline_verdict: result.feline_verdict,
       });
-      setToast(null);
       hapticFeedback.success();
       router.push('/review' as any);
     } catch (err: any) {
-      setToast(null);
       if (err instanceof NotFoodError) {
         Alert.alert("That doesn't look like food", err.message);
       } else {
         Alert.alert("Couldn't read that photo", err?.message || 'Please try again.');
       }
+    } finally {
+      setPickingPhoto(false);
     }
   };
 
-  const showSkeleton = isLoading && meals.length === 0;
+  const showSkeleton = isTodayLoading && meals.length === 0;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.screen}>
@@ -282,24 +300,28 @@ export default function TodayScreen() {
 
         <View style={styles.card}>
           <View style={styles.waterRow}>
-            <Ionicons name="water" size={20} color={palette.water} />
-            <View style={styles.waterText}>
-              <Text style={styles.cardTitle}>Water</Text>
-              <Text style={styles.muted}>
-                {(safeTodayMl / 1000).toFixed(1)} of {(targetWaterMl / 1000).toFixed(1)} L
-              </Text>
+            <View style={styles.waterLead}>
+              <Ionicons name="water" size={20} color={palette.water} />
+              <View style={styles.waterText}>
+                <Text style={styles.cardTitle}>Water</Text>
+                <Text style={styles.muted}>
+                  {(safeTodayMl / 1000).toFixed(1)} of {(targetWaterMl / 1000).toFixed(1)} L
+                </Text>
+              </View>
             </View>
-            {[250, 500].map((ml) => (
-              <Tap
-                key={ml}
-                onPress={() => handleQuickAddWater(ml)}
-                accessibilityRole="button"
-                accessibilityLabel={`Add ${ml} millilitres of water`}
-                style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
-              >
-                <Text style={styles.chipText}>+{ml} ml</Text>
-              </Tap>
-            ))}
+            <View style={styles.waterChips}>
+              {[250, 500].map((ml) => (
+                <Tap
+                  key={ml}
+                  onPress={() => handleQuickAddWater(ml)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${ml} millilitres of water`}
+                  style={({ pressed }) => [styles.chip, pressed && styles.pressed]}
+                >
+                  <Text style={styles.chipText}>+{ml} ml</Text>
+                </Tap>
+              ))}
+            </View>
           </View>
           <View style={styles.waterBar}>
             <ProgressBar fraction={waterFraction} fill={palette.water} track={palette.line} height={6} />
@@ -322,13 +344,19 @@ export default function TodayScreen() {
           <Tap
             onPress={() => {
               hapticFeedback.light();
-              handlePickGallery('snack');
+              handlePickGallery(getDefaultMealType());
             }}
+            disabled={pickingPhoto}
             accessibilityRole="button"
-            style={({ pressed }) => [styles.quickAction, pressed && styles.pressed]}
+            accessibilityState={{ busy: pickingPhoto, disabled: pickingPhoto }}
+            style={({ pressed }) => [styles.quickAction, pressed && styles.pressed, pickingPhoto && styles.disabled]}
           >
-            <Ionicons name="images-outline" size={18} color={palette.text} />
-            <Text style={styles.quickActionText}>Pick a photo</Text>
+            {pickingPhoto ? (
+              <ActivityIndicator size="small" color={palette.text} />
+            ) : (
+              <Ionicons name="images-outline" size={18} color={palette.text} />
+            )}
+            <Text style={styles.quickActionText}>{pickingPhoto ? 'Looking at photo…' : 'Pick a photo'}</Text>
           </Tap>
         </View>
 
@@ -338,26 +366,41 @@ export default function TodayScreen() {
           Meals
         </Text>
 
+        {todayError && meals.length > 0 && (
+          <View style={styles.errorBanner} accessibilityLiveRegion="polite">
+            <Ionicons name="cloud-offline-outline" size={18} color={palette.over} />
+            <Text style={styles.errorBannerText}>Showing saved meals. {todayError}</Text>
+            <Tap onPress={fetchTodayMeals} accessibilityRole="button" style={({ pressed }) => [styles.retryLink, pressed && styles.pressed]}>
+              <Text style={styles.retryLinkText}>Retry</Text>
+            </Tap>
+          </View>
+        )}
+
         {showSkeleton ? (
           <MealsSkeleton />
+        ) : todayError && meals.length === 0 ? (
+          <View style={styles.empty} accessibilityLiveRegion="polite">
+            <Sia expression="puzzled" size={88} animated={false} />
+            <Text style={styles.emptyTitle}>Couldn&apos;t load today&apos;s meals</Text>
+            <Text style={styles.emptyBody}>{todayError}</Text>
+            <Tap
+              onPress={() => {
+                hapticFeedback.light();
+                fetchTodayMeals();
+              }}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+            >
+              <Text style={styles.retryButtonText}>Try again</Text>
+            </Tap>
+          </View>
         ) : (
           <>
             {meals.length === 0 && (
               <View style={styles.empty}>
-                <Sia expression="sleepy" size={96} animated={false} />
-                <Text style={styles.emptyTitle}>Nothing logged yet.</Text>
-                <Text style={styles.emptyBody}>Snap your plate and Sia will count it for you.</Text>
-                <Tap
-                  onPress={() => {
-                    hapticFeedback.medium();
-                    router.push('/(tabs)/camera' as any);
-                  }}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [styles.snapButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="camera" size={18} color={palette.shutterGlyph} />
-                  <Text style={styles.snapButtonText}>Snap a meal</Text>
-                </Tap>
+                <Sia expression="sleepy" size={88} animated={false} />
+                <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+                <Text style={styles.emptyBody}>Tap the green camera button below to snap your plate, or add a meal under any section.</Text>
               </View>
             )}
 
@@ -471,6 +514,7 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: '100%', maxWidth: 640, alignSelf: 'center', paddingHorizontal: space[4], paddingTop: space[2], paddingBottom: 120 },
   pressed: { opacity: 0.7 },
+  disabled: { opacity: 0.6 },
 
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: space[3], marginBottom: space[2] },
   heroWithSia: { marginTop: PEEK_SIZE - PEEK_SHOWN_Y + space[1] },
@@ -501,8 +545,10 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontFamily: type.bodyBold, fontSize: type.size.body, color: palette.text },
   muted: { fontFamily: type.body, fontSize: type.size.caption, color: palette.textMuted, fontVariant: ['tabular-nums'] },
-  waterRow: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
-  waterText: { flex: 1, marginLeft: space[1] },
+  waterRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space[2] },
+  waterLead: { flexDirection: 'row', alignItems: 'center', gap: space[2], flexShrink: 1, minWidth: 120 },
+  waterText: { flexShrink: 1 },
+  waterChips: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
   waterBar: { marginTop: space[3] },
   chip: {
     minHeight: 44,
@@ -578,17 +624,30 @@ const styles = StyleSheet.create({
     marginTop: space[1],
     maxWidth: 300,
   },
-  snapButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space[2],
+  retryButton: {
     minHeight: 48,
     paddingHorizontal: space[6],
     marginTop: space[4],
     borderRadius: radius.full,
-    backgroundColor: palette.shutter,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: palette.point,
   },
-  snapButtonText: { fontFamily: type.bodyBold, fontSize: type.size.body, color: palette.shutterGlyph },
+  retryButtonText: { fontFamily: type.bodyBold, fontSize: type.size.body, color: palette.pointText },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space[2],
+    padding: space[3],
+    marginBottom: space[3],
+    borderRadius: radius.card,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.over,
+  },
+  errorBannerText: { flex: 1, fontFamily: type.bodySemibold, fontSize: type.size.caption, color: palette.text },
+  retryLink: { minHeight: 44, paddingHorizontal: space[2], justifyContent: 'center' },
+  retryLinkText: { fontFamily: type.bodyBold, fontSize: type.size.secondary, color: palette.over },
 
   skeletonRow: {
     flexDirection: 'row',

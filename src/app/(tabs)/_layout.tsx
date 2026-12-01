@@ -63,7 +63,7 @@ export default function TabLayout() {
       tabBar={(props) => <SiaTabBar {...props} />}
       screenOptions={{
         headerShown: false,
-        tabBarStyle: [styles.bar, { height: BAR_CONTENT_HEIGHT + insets.bottom }],
+        tabBarStyle: [styles.bar, { minHeight: BAR_CONTENT_HEIGHT + insets.bottom, paddingBottom: Math.max(4, insets.bottom) }],
         tabBarActiveTintColor: palette.pointText,
         tabBarInactiveTintColor: palette.pointMuted,
         tabBarLabelStyle: styles.label,
@@ -84,6 +84,7 @@ export default function TabLayout() {
         options={{
           title: 'Snap',
           tabBarAccessibilityLabel: 'Snap a meal',
+          tabBarStyle: { display: 'none' },
           tabBarIcon: () => <SnapButton />,
           tabBarLabel: () => null,
         }}
